@@ -1,0 +1,24 @@
+# Build & Dependency Artifacts
+backend/target/
+simulator/target/
+frontend/node_modules/
+frontend/dist/
+*.jar
+*.war
+*.class
+
+# Environment & Local Secrets
+.env
+.env.local
+.env.*.local
+*.log
+
+# IDE / OS Files
+.idea/
+.vscode/
+.eclipse/
+.settings/
+.classpath
+.project
+.DS_Store
+Thumbs.db
