@@ -29,8 +29,8 @@ api.interceptors.response.use(
       if (!isAuthRoute) {
         localStorage.removeItem('deviceops_token');
         localStorage.removeItem('deviceops_user');
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login';
+        if (window.location.hash !== '#/login') {
+          window.location.hash = '#/login';
         }
       }
     }
