@@ -1,7 +1,7 @@
 import axios from 'axios';
 
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080';
-export const SIMULATOR_URL = import.meta.env.VITE_SIMULATOR_URL || 'http://localhost:8090';
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8080').trim().replace(/\/+$/, '');
+export const SIMULATOR_URL = (import.meta.env.VITE_SIMULATOR_URL || 'http://localhost:8090').trim().replace(/\/+$/, '');
 
 export const WS_BASE_URL = API_BASE_URL.replace(/^http/, 'ws') + '/ws/live';
 
