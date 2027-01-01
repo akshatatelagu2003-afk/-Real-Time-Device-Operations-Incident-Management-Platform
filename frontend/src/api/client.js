@@ -82,7 +82,7 @@ export const rulesApi = {
 
 const simClient = axios.create({
   baseURL: SIMULATOR_URL,
-  timeout: 4000,
+  timeout: 45000,
 });
 
 export const simulatorApi = {
