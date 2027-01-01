@@ -13,3 +13,16 @@ services:
         value: https://akshatatelagu2003-afk.github.io
       - key: JWT_SECRET
         generateValue: true
+
+  - type: web
+    name: device-ops-simulator
+    runtime: docker
+    plan: free
+    rootDir: simulator
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /status
+    envVars:
+      - key: BACKEND_URL
+        value: https://device-ops-backend.onrender.com
+      - key: SIMULATOR_API_KEY
+        value: devops-device-key-2026
