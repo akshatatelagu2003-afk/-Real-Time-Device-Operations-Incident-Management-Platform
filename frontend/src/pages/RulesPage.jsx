@@ -101,9 +101,15 @@ export default function RulesPage() {
   }, [loadRules]);
 
   useEffect(() => {
+    let timer = null;
     return subscribe((msg) => {
       if (['RULE_UPDATED', 'RULE_DELETED', 'WS_RECONNECTED'].includes(msg.type)) {
         loadRules();
+      } else if (['EVENT_INGESTED', 'INCIDENT_CREATED', 'INCIDENT_UPDATED'].includes(msg.type)) {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          rulesApi.evaluations({ limit: 30 }).then((res) => setEvaluations(res.data || [])).catch(() => {});
+        }, 500);
       }
     });
   }, [subscribe, loadRules]);
