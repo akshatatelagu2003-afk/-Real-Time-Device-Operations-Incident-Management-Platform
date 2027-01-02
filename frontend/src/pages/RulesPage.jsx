@@ -52,16 +52,22 @@ export default function RulesPage() {
 
   const loadRules = useCallback(async () => {
     try {
-      const [rulesRes, evalRes, notifRes] = await Promise.all([
+      const [rulesRes, evalRes, notifRes] = await Promise.allSettled([
         rulesApi.list(),
         rulesApi.evaluations({ limit: 30 }),
         notificationsApi.list(),
       ]);
-      setRules(rulesRes.data || []);
-      setEvaluations(evalRes.data || []);
-      setSimulateOutage(Boolean(notifRes.data?.simulateOutage));
-    } catch (err) {
-      addToast('Load Failed', extractErrorMessage(err), 'error');
+      if (rulesRes.status === 'fulfilled') {
+        setRules(rulesRes.value.data || []);
+      } else {
+        addToast('Load Failed', extractErrorMessage(rulesRes.reason), 'error');
+      }
+      if (evalRes.status === 'fulfilled') {
+        setEvaluations(evalRes.value.data || []);
+      }
+      if (notifRes.status === 'fulfilled') {
+        setSimulateOutage(Boolean(notifRes.value.data?.simulateOutage));
+      }
     } finally {
       setLoading(false);
     }
