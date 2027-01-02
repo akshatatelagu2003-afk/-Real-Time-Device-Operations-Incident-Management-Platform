@@ -30,7 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          VITE_BASE_PATH: /-Real-Time-Device-Operations-Incident-Management-Platform1/
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
           VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://device-ops-backend.onrender.com' }}
           VITE_SIMULATOR_URL: ${{ secrets.VITE_SIMULATOR_URL || 'https://device-ops-simulator.onrender.com' }}
       - uses: actions/upload-pages-artifact@v3
