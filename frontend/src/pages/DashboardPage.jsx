@@ -9,7 +9,7 @@ import {
   Thermometer,
   WifiOff,
 } from 'lucide-react';
-import { dashboardApi, incidentsApi } from '../api/client';
+import { dashboardApi, incidentsApi, rulesApi } from '../api/client';
 import { useLiveData } from '../context/LiveDataContext';
 import { DeviceStatusBadge, EventTypeBadge, IncidentStatusBadge, SeverityBadge } from '../components/StatusBadge';
 import { formatRelativeTime, formatTemp, formatTimestamp, extractErrorMessage } from '../utils/format';
@@ -17,13 +17,21 @@ import { formatRelativeTime, formatTemp, formatTimestamp, extractErrorMessage } 
 export default function DashboardPage() {
   const { subscribe, addToast } = useLiveData();
   const [stats, setStats] = useState(null);
+  const [tempThreshold, setTempThreshold] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const loadStats = useCallback(async () => {
     try {
-      const res = await dashboardApi.getStats();
-      setStats(res.data);
+      const [statsRes, rulesRes] = await Promise.all([
+        dashboardApi.getStats(),
+        rulesApi.list().catch(() => ({ data: [] })),
+      ]);
+      setStats(statsRes.data);
+      const thresholds = (rulesRes.data || [])
+        .filter((r) => r.enabled && r.ruleType === 'TEMPERATURE_THRESHOLD' && typeof r.thresholdValue === 'number')
+        .map((r) => r.thresholdValue);
+      setTempThreshold(thresholds.length > 0 ? Math.min(...thresholds) : null);
       setError('');
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to load dashboard statistics.'));
@@ -288,7 +296,7 @@ export default function DashboardPage() {
           <div className="card-header">
             <div>
               <h3 className="card-title">Recent Events</h3>
-              <div className="card-subtitle">Most recent telemetry ingested into MySQL</div>
+              <div className="card-subtitle">Most recent telemetry ingested into the database</div>
             </div>
             <Link to="/events" style={{ fontSize: '0.82rem', color: '#2563eb', fontWeight: 600, textDecoration: 'none' }}>
               Live Stream →
@@ -351,7 +359,7 @@ export default function DashboardPage() {
                   <div style={{ fontSize: '0.77rem', color: '#64748b' }}>{dev.location}</div>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 8, borderTop: '1px solid #f1f5f9' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: '0.92rem', color: dev.currentTemperature > 80 ? '#dc2626' : '#0f172a' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: '0.92rem', color: tempThreshold != null && dev.currentTemperature > tempThreshold ? '#dc2626' : '#0f172a' }}>
                     <Thermometer size={15} />
                     {formatTemp(dev.currentTemperature)}
                   </span>
