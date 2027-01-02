@@ -4,13 +4,15 @@ import {
   Copy,
   Flame,
   Play,
+  Plus,
   RefreshCw,
   Square,
+  Trash2,
   Wifi,
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { simulatorApi, SIMULATOR_URL } from '../api/client';
+import { devicesApi, simulatorApi, SIMULATOR_URL } from '../api/client';
 import { useLiveData } from '../context/LiveDataContext';
 import { extractErrorMessage, formatTemp } from '../utils/format';
 
@@ -19,6 +21,13 @@ export default function SimulatorPage() {
   const [simStatus, setSimStatus] = useState(null);
   const [offlineError, setOfflineError] = useState('');
   const [busyId, setBusyId] = useState(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newDevice, setNewDevice] = useState({
+    deviceId: '',
+    deviceName: '',
+    location: '',
+    baselineTemp: '50',
+  });
 
   const loadStatus = useCallback(async () => {
     try {
@@ -71,12 +80,64 @@ export default function SimulatorPage() {
     }
   };
 
+  const handleAddDevice = async (e) => {
+    e.preventDefault();
+    const id = newDevice.deviceId.trim().toUpperCase();
+    if (!id) return;
+    setBusyId('add');
+    try {
+      try {
+        await devicesApi.create({
+          deviceId: id,
+          deviceName: newDevice.deviceName.trim() || id,
+          location: newDevice.location.trim() || 'Factory Floor',
+          deviceType: 'Industrial Sensor',
+          firmwareVersion: 'v1.0.0',
+        });
+      } catch (err) {
+        if (err.response?.status !== 409) {
+          throw err;
+        }
+      }
+      await simulatorApi.addDevice({
+        deviceId: id,
+        deviceName: newDevice.deviceName.trim() || id,
+        location: newDevice.location.trim() || 'Factory Floor',
+        baselineTemp: Number(newDevice.baselineTemp) || 50,
+      });
+      addToast('Device Added', `${id} added to simulator`, 'success');
+      setNewDevice({ deviceId: '', deviceName: '', location: '', baselineTemp: '50' });
+      setShowAddForm(false);
+      loadStatus();
+    } catch (err) {
+      addToast('Add Failed', extractErrorMessage(err), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRemoveDevice = async (deviceId) => {
+    setBusyId(`${deviceId}:remove`);
+    try {
+      const res = await simulatorApi.removeDevice(deviceId);
+      setSimStatus(res.data);
+      addToast('Device Removed', `${deviceId} removed from simulator`, 'info');
+    } catch (err) {
+      addToast('Remove Failed', extractErrorMessage(err), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h2>Java Device Simulator Control Panel</h2>
-          <p>Start, stop, disconnect, replay buffered events, and inject faults across 6 simulated IoT devices.</p>
+          <p>
+            Start, stop, disconnect, replay buffered events, and inject faults across{' '}
+            {simStatus?.devices?.length ?? 0} simulated IoT device(s).
+          </p>
         </div>
         <div className="btn-group">
           <button className="btn btn-secondary" onClick={loadStatus}>
@@ -85,6 +146,19 @@ export default function SimulatorPage() {
           </button>
           {simStatus && (
             <>
+              <button
+                className="btn btn-secondary"
+                disabled={busyId === 'global'}
+                onClick={() => runGlobal(simulatorApi.sync, 'Synced devices from backend')}
+              >
+                <RefreshCw size={15} /> Sync Backend
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => setShowAddForm((v) => !v)}
+              >
+                <Plus size={15} /> Add Device
+              </button>
               <button
                 className="btn btn-success"
                 disabled={busyId === 'global'}
@@ -103,6 +177,62 @@ export default function SimulatorPage() {
           )}
         </div>
       </div>
+
+      {showAddForm && simStatus && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="card-body">
+            <form
+              onSubmit={handleAddDevice}
+              style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}
+            >
+              <div>
+                <label className="form-label" htmlFor="sim-dev-id">Device ID</label>
+                <input
+                  id="sim-dev-id"
+                  className="input"
+                  placeholder="DEV-107"
+                  value={newDevice.deviceId}
+                  onChange={(e) => setNewDevice((p) => ({ ...p, deviceId: e.target.value }))}
+                  required
+                />
+              </div>
+              <div>
+                <label className="form-label" htmlFor="sim-dev-name">Device Name</label>
+                <input
+                  id="sim-dev-name"
+                  className="input"
+                  placeholder="Turbine Monitor T7"
+                  value={newDevice.deviceName}
+                  onChange={(e) => setNewDevice((p) => ({ ...p, deviceName: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="form-label" htmlFor="sim-dev-loc">Location</label>
+                <input
+                  id="sim-dev-loc"
+                  className="input"
+                  placeholder="Plant C - Bay 2"
+                  value={newDevice.location}
+                  onChange={(e) => setNewDevice((p) => ({ ...p, location: e.target.value }))}
+                />
+              </div>
+              <div style={{ width: 110 }}>
+                <label className="form-label" htmlFor="sim-dev-temp">Base Temp (°C)</label>
+                <input
+                  id="sim-dev-temp"
+                  type="number"
+                  className="input"
+                  value={newDevice.baselineTemp}
+                  onChange={(e) => setNewDevice((p) => ({ ...p, baselineTemp: e.target.value }))}
+                />
+              </div>
+              <button className="btn btn-primary" type="submit" disabled={busyId === 'add'}>
+                {busyId === 'add' ? 'Adding...' : 'Add & Start'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {offlineError ? (
         <div className="card">
@@ -241,6 +371,14 @@ export default function SimulatorPage() {
                     title="Resends the previous eventId to verify duplicate prevention"
                   >
                     <Copy size={13} /> Dup Test
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={busyId === `${d.deviceId}:remove`}
+                    onClick={() => handleRemoveDevice(d.deviceId)}
+                    title="Remove device from simulator (re-sync to restore)"
+                  >
+                    <Trash2 size={13} /> Remove
                   </button>
                 </div>
               </div>

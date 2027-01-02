@@ -129,9 +129,9 @@ public class SimulatorApplication {
     }
 
     private static void handleRequest(HttpExchange ex, SimulatorManager manager) throws IOException {
-        String allowedOrigin = getEnv("SIMULATOR_ALLOWED_ORIGIN", "http://localhost:5173");
+        String allowedOrigin = getEnv("SIMULATOR_ALLOWED_ORIGIN", "*");
         ex.getResponseHeaders().set("Access-Control-Allow-Origin", allowedOrigin);
-        ex.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        ex.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
         ex.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
 
@@ -163,6 +163,42 @@ public class SimulatorApplication {
         if ("POST".equals(method) && path.equals("/anomalies/toggle")) {
             boolean next = !manager.isAutoAnomalies();
             manager.setAutoAnomalies(next);
+            sendJson(ex, 200, manager.toStatusJson());
+            return;
+        }
+
+        if ("POST".equals(method) && path.equals("/sync")) {
+            manager.syncFromBackend(true);
+            sendJson(ex, 200, manager.toStatusJson());
+            return;
+        }
+
+        if ("POST".equals(method) && path.equals("/devices")) {
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String id = SimulatorManager.extractJsonString(body, "deviceId");
+            if (id == null || id.isBlank()) {
+                sendJson(ex, 400, "{\"error\":\"deviceId is required\"}");
+                return;
+            }
+            String name = SimulatorManager.extractJsonString(body, "deviceName");
+            String location = SimulatorManager.extractJsonString(body, "location");
+            double baselineTemp = SimulatorManager.extractJsonDouble(body, "baselineTemp", 50.0);
+            SimulatedDevice created = manager.addDevice(id, name, location, baselineTemp);
+            sendJson(ex, 201, created.toStatusJson());
+            return;
+        }
+
+        if ("DELETE".equals(method) && path.startsWith("/devices/")) {
+            String id = path.substring("/devices/".length()).trim();
+            if (id.isEmpty() || id.contains("/")) {
+                sendJson(ex, 400, "{\"error\":\"Invalid deviceId\"}");
+                return;
+            }
+            boolean removed = manager.removeDevice(id);
+            if (!removed) {
+                sendJson(ex, 404, "{\"error\":\"Device not found in simulator\"}");
+                return;
+            }
             sendJson(ex, 200, manager.toStatusJson());
             return;
         }

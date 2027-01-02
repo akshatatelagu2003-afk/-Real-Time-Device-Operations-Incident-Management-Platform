@@ -98,9 +98,12 @@ const simClient = axios.create({
 
 export const simulatorApi = {
   status: () => simClient.get('/status'),
+  sync: () => simClient.post('/sync'),
   startAll: () => simClient.post('/start-all'),
   stopAll: () => simClient.post('/stop-all'),
   toggleAnomalies: () => simClient.post('/anomalies/toggle'),
+  addDevice: (data) => simClient.post('/devices', data),
+  removeDevice: (deviceId) => simClient.delete(`/devices/${encodeURIComponent(deviceId)}`),
   deviceAction: (deviceId, action) =>
     simClient.post(`/devices/${encodeURIComponent(deviceId)}/${encodeURIComponent(action)}`),
 };

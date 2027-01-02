@@ -52,9 +52,10 @@ public class AuthInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        // Event ingestion supports either X-Device-API-Key (for devices/simulator) or Bearer JWT
-        if (HttpMethod.POST.matches(request.getMethod())
-            && (path.equals("/api/events") || path.equals("/api/events/batch"))) {
+        // Event ingestion & simulator device sync support X-Device-API-Key or Bearer JWT
+        if ((HttpMethod.POST.matches(request.getMethod())
+                && (path.equals("/api/events") || path.equals("/api/events/batch")))
+            || (HttpMethod.GET.matches(request.getMethod()) && path.equals("/api/devices"))) {
             String apiKey = request.getHeader(DEVICE_API_KEY_HEADER);
             if (apiKey != null && constantTimeEquals(apiKey, simulatorApiKey)) {
                 request.setAttribute(ATTR_USERNAME, "device-simulator");

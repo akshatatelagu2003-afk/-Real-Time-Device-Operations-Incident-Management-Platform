@@ -45,6 +45,25 @@ public class EventSender {
         }
     }
 
+    public SendResult fetchDevices() {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(backendBaseUrl + "/api/devices"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Accept", "application/json")
+                .header("X-Device-API-Key", apiKey)
+                .GET()
+                .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            int code = response.statusCode();
+            boolean ok = code >= 200 && code < 300;
+            return new SendResult(ok, code, response.body());
+        } catch (Exception e) {
+            return new SendResult(false, 0, e.getMessage());
+        }
+    }
+
     public String getBackendBaseUrl() {
         return backendBaseUrl;
     }
