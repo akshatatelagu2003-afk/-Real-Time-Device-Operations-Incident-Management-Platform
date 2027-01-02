@@ -3,8 +3,10 @@ package com.deviceops.service;
 import com.deviceops.dto.IncidentDTOs;
 import com.deviceops.exception.ApiException;
 import com.deviceops.model.entity.Incident;
+import com.deviceops.model.entity.IncidentEvent;
 import com.deviceops.model.enums.IncidentStatus;
 import com.deviceops.model.enums.Severity;
+import com.deviceops.repository.IncidentEventRepository;
 import com.deviceops.repository.IncidentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,10 +23,16 @@ public class IncidentService {
     private static final Logger log = LoggerFactory.getLogger(IncidentService.class);
 
     private final IncidentRepository incidentRepository;
+    private final IncidentEventRepository incidentEventRepository;
     private final LiveUpdatePublisher publisher;
 
-    public IncidentService(IncidentRepository incidentRepository, LiveUpdatePublisher publisher) {
+    public IncidentService(
+        IncidentRepository incidentRepository,
+        IncidentEventRepository incidentEventRepository,
+        LiveUpdatePublisher publisher
+    ) {
         this.incidentRepository = incidentRepository;
+        this.incidentEventRepository = incidentEventRepository;
         this.publisher = publisher;
     }
 
@@ -46,6 +54,12 @@ public class IncidentService {
     @Transactional(readOnly = true)
     public IncidentDTOs.IncidentResponse getIncident(Long id) {
         return toResponse(findById(id));
+    }
+
+    @Transactional(readOnly = true)
+    public List<IncidentEvent> listIncidentEvents(Long id) {
+        findById(id);
+        return incidentEventRepository.findByIncidentIdOrderByLinkedAtDesc(id);
     }
 
     @Transactional

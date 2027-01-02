@@ -1,8 +1,10 @@
 package com.deviceops.config;
 
 import com.deviceops.exception.ApiException;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -23,7 +25,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Map<String, Object>> handleApiException(ApiException ex) {
-        return buildResponse(ex.getStatus(), ex.getMessage(), null);
+        ResponseEntity<Map<String, Object>> response = buildResponse(ex.getStatus(), ex.getMessage(), null);
+        if (ex.getStatus() == HttpStatus.TOO_MANY_REQUESTS) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", "2")
+                .body(response.getBody());
+        }
+        return response;
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -36,6 +44,17 @@ public class GlobalExceptionHandler {
             ? "Request validation failed"
             : "Validation failed: " + String.join(", ", fieldErrors.values());
         return buildResponse(HttpStatus.BAD_REQUEST, summary, fieldErrors);
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleConstraintViolation(ConstraintViolationException ex) {
+        return buildResponse(HttpStatus.BAD_REQUEST, "Validation failed: " + ex.getMessage(), null);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleDataIntegrity(DataIntegrityViolationException ex) {
+        log.warn("Database constraint violation: {}", ex.getMostSpecificCause().getMessage());
+        return buildResponse(HttpStatus.CONFLICT, "Operation conflicts with existing data or referential integrity", null);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

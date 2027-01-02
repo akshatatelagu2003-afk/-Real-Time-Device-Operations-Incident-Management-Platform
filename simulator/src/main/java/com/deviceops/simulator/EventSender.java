@@ -23,8 +23,11 @@ public class EventSender {
     public record SendResult(boolean success, int statusCode, String body) {}
 
     public SendResult send(SimulatedEvent event) {
+        return sendRawJson(event.toJson());
+    }
+
+    public SendResult sendRawJson(String json) {
         try {
-            String json = event.toJson();
             HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(backendBaseUrl + "/api/events"))
                 .timeout(Duration.ofSeconds(5))

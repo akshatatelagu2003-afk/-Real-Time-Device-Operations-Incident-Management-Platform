@@ -1,6 +1,8 @@
 package com.deviceops.controller;
 
 import com.deviceops.dto.RuleDTOs;
+import com.deviceops.model.entity.RuleEvaluationLog;
+import com.deviceops.service.RuleEngineService;
 import com.deviceops.service.RuleService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -14,9 +16,20 @@ import java.util.List;
 public class RuleController {
 
     private final RuleService ruleService;
+    private final RuleEngineService ruleEngineService;
 
-    public RuleController(RuleService ruleService) {
+    public RuleController(RuleService ruleService, RuleEngineService ruleEngineService) {
         this.ruleService = ruleService;
+        this.ruleEngineService = ruleEngineService;
+    }
+
+    @GetMapping("/evaluations")
+    public ResponseEntity<List<RuleEvaluationLog>> listEvaluations(
+        @RequestParam(required = false) String deviceId,
+        @RequestParam(required = false) String eventId,
+        @RequestParam(defaultValue = "50") int limit
+    ) {
+        return ResponseEntity.ok(ruleEngineService.listEvaluationLogs(deviceId, eventId, limit));
     }
 
     @GetMapping

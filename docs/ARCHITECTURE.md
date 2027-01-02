@@ -112,7 +112,18 @@ Active incidents compute `active_dedup_key = "<deviceId>:<ruleId>"`.
 - **Operators** authenticate via `POST /api/auth/login` (BCrypt password verification) and receive an HS256 JWT token used for all operator REST APIs and the `/ws/live?token=<jwt>` WebSocket handshake.
 - **Devices / Simulator** authenticate against `POST /api/events` and `POST /api/events/batch` using the `X-Device-API-Key` header, keeping machine credentials separate from human accounts.
 
-## 4. Folder Structure & Important Classes
+## 4. Failure Guarantees & Remaining Limitations
+
+| Failure Scenario | Chosen Guarantee | Remaining Limitation |
+|---|---|---|
+| **Duplicate event delivery** | Idempotent ingestion enforced by `UNIQUE(event_id)` in MySQL; duplicates return `200 OK` (`DUPLICATE`) without re-running rules. | Assumes devices generate stable `eventId` UUIDs across retries. |
+| **Event accepted but processing fails** | Ingestion + rule evaluation run in a single DB transaction (atomic rollback on DB errors), while external notifications are isolated in `NotificationService` so notification failures never roll back incidents. | No separate async Dead-Letter Queue (DLQ) for partial post-accept processing; a DB failure returns `500` so the device/simulator retries. |
+| **Worker / process restarts** | All devices, events, rules, incidents, rule-evaluation logs, and notification deliveries are persisted in MySQL 8.0. | Simulator's offline buffer (`ConcurrentLinkedQueue`) is in-memory; if the simulator process itself restarts while disconnected, buffered events are lost. |
+| **External notification service unavailable** | Failed deliveries are persisted with `status = FAILED` and `error_message`, surfaced in the UI, and can be retried individually or in bulk (`POST /api/notifications/retry-failed`). | Retries are manual/API-triggered in this prototype rather than scheduled with exponential backoff. |
+| **Device reconnects after offline period** | Simulator buffers locally and replays on reconnect; backend marks `delayed` / `outOfOrder`, preserves newer device snapshots, and restores `ONLINE`. | Very large offline backlogs are replayed sequentially over HTTP rather than compressed batches. |
+| **Ingestion exceeds processing capacity** | `EventIngestionService` bounds concurrent ingestions via a configurable `Semaphore` (`app.events.max-concurrent-ingestions`) and sheds excess load with `429 Too Many Requests` + `Retry-After: 2`. | Single-node in-memory semaphore; multi-instance deployments should front ingestion with Kafka/RabbitMQ (see `docs/DEPLOYMENT_AND_SCALING.md`). |
+
+## 5. Folder Structure & Important Classes
 
 ```
 Real-Time Device Operations & Incident Management Platform/

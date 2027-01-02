@@ -138,6 +138,21 @@ export default function Layout() {
         </header>
 
         <main className="page-content">
+          {!wsConnected && (
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#92400e',
+                padding: '8px 14px',
+                borderRadius: 8,
+                fontSize: '0.84rem',
+                marginBottom: 14,
+              }}
+            >
+              Live WebSocket disconnected — attempting automatic reconnect. Displayed metrics will re-sync once restored.
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

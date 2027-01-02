@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { CheckCircle2, Eye, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import { incidentsApi } from '../api/client';
+import { eventsApi, incidentsApi, notificationsApi } from '../api/client';
 import { useLiveData } from '../context/LiveDataContext';
 import { IncidentStatusBadge, SeverityBadge } from '../components/StatusBadge';
 import Modal from '../components/Modal';
@@ -15,6 +15,9 @@ export default function IncidentsPage() {
   const [search, setSearch] = useState('');
 
   const [selected, setSelected] = useState(null);
+  const [triggerEvent, setTriggerEvent] = useState(null);
+  const [linkedEvents, setLinkedEvents] = useState([]);
+  const [deliveries, setDeliveries] = useState([]);
   const [notes, setNotes] = useState('');
   const [acting, setActing] = useState(false);
 
@@ -38,14 +41,44 @@ export default function IncidentsPage() {
 
   useEffect(() => {
     return subscribe((msg) => {
-      if (msg.type === 'INCIDENT_CREATED' || msg.type === 'INCIDENT_UPDATED') {
+      if (msg.type === 'WS_RECONNECTED') {
+        loadIncidents();
+      } else if (msg.type === 'INCIDENT_CREATED' || msg.type === 'INCIDENT_UPDATED') {
         loadIncidents();
         if (selected && msg.data?.id === selected.id) {
           setSelected(msg.data);
         }
+      } else if (msg.type === 'NOTIFICATION_UPDATED' && selected) {
+        notificationsApi.byIncident(selected.id).then((res) => setDeliveries(res.data || [])).catch(() => {});
       }
     });
   }, [subscribe, loadIncidents, selected]);
+
+  useEffect(() => {
+    if (!selected) {
+      setTriggerEvent(null);
+      setLinkedEvents([]);
+      setDeliveries([]);
+      return;
+    }
+    if (selected.triggerEventId) {
+      eventsApi.get(selected.triggerEventId).then((res) => setTriggerEvent(res.data)).catch(() => setTriggerEvent(null));
+    } else {
+      setTriggerEvent(null);
+    }
+    incidentsApi.events(selected.id).then((res) => setLinkedEvents(res.data || [])).catch(() => setLinkedEvents([]));
+    notificationsApi.byIncident(selected.id).then((res) => setDeliveries(res.data || [])).catch(() => setDeliveries([]));
+  }, [selected]);
+
+  const handleRetryNotification = async (deliveryId) => {
+    try {
+      const res = await notificationsApi.retry(deliveryId);
+      setDeliveries((prev) => prev.map((d) => (d.id === deliveryId ? res.data : d)));
+      addToast('Notification Retry', `Status: ${res.data.status}`, res.data.status === 'DELIVERED' ? 'success' : 'error');
+    } catch (err) {
+      addToast('Retry Failed', extractErrorMessage(err), 'error');
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -294,6 +327,92 @@ export default function IncidentsPage() {
               </div>
             </div>
           </div>
+
+          {triggerEvent && (
+            <div className="detail-item" style={{ marginBottom: 14 }}>
+              <div className="detail-label">
+                Associated Trigger Event ({triggerEvent.eventType})
+                {triggerEvent.delayed ? ' • DELAYED' : ''}
+                {triggerEvent.outOfOrder ? ' • OUT-OF-ORDER' : ''}
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#475569', marginBottom: 6 }}>
+                Event Time: {formatTimestamp(triggerEvent.eventTimestamp)} • Ingested: {formatTimestamp(triggerEvent.receivedAt)}
+              </div>
+              <pre className="code-box" style={{ margin: 0, fontSize: '0.76rem', padding: '8px 10px' }}>
+                {triggerEvent.payload}
+              </pre>
+            </div>
+          )}
+
+          {linkedEvents.length > 0 && (
+            <div className="detail-item" style={{ marginBottom: 14 }}>
+              <div className="detail-label">All Associated Events ({linkedEvents.length})</div>
+              <div className="table-wrap" style={{ marginTop: 6, maxHeight: 160, overflowY: 'auto' }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Event ID</th>
+                      <th>Type</th>
+                      <th>Trigger Value</th>
+                      <th>Event Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {linkedEvents.map((le) => (
+                      <tr key={le.id}>
+                        <td className="mono" style={{ fontSize: '0.75rem' }}>{le.eventId}</td>
+                        <td>{le.eventType || '—'}</td>
+                        <td>{le.triggerValue || '—'}</td>
+                        <td style={{ fontSize: '0.76rem' }}>{formatTimestamp(le.eventTimestamp || le.linkedAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {deliveries.length > 0 && (
+            <div className="detail-item" style={{ marginBottom: 14 }}>
+              <div className="detail-label">Operator Notifications</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                {deliveries.map((d) => (
+                  <div
+                    key={d.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      background: d.status === 'FAILED' ? '#fef2f2' : '#f0fdf4',
+                      border: `1px solid ${d.status === 'FAILED' ? '#fecaca' : '#bbf7d0'}`,
+                      fontSize: '0.8rem',
+                    }}
+                  >
+                    <div>
+                      <strong>{d.channel}</strong> → <span className="mono">{d.recipient}</span>{' '}
+                      <span className={`badge ${d.status === 'FAILED' ? 'badge-red' : 'badge-green'}`}>
+                        {d.status} (attempts: {d.attemptCount})
+                      </span>
+                      {d.errorMessage && (
+                        <div style={{ color: '#b91c1c', fontSize: '0.75rem', marginTop: 2 }}>{d.errorMessage}</div>
+                      )}
+                    </div>
+                    {d.status === 'FAILED' && (
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleRetryNotification(d.id)}
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {selected.status !== 'RESOLVED' ? (
             <div className="form-group" style={{ marginBottom: 0 }}>

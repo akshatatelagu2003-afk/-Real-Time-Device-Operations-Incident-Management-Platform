@@ -22,8 +22,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -43,6 +45,9 @@ class DeviceOpsIntegrationTests {
     @Autowired private DeviceEventRepository eventRepository;
     @Autowired private RuleRepository ruleRepository;
     @Autowired private IncidentRepository incidentRepository;
+    @Autowired private IncidentEventRepository incidentEventRepository;
+    @Autowired private NotificationDeliveryRepository notificationRepository;
+    @Autowired private RuleEvaluationLogRepository evaluationLogRepository;
     @Autowired private AuthService authService;
     @Autowired private DeviceHealthMonitor healthMonitor;
 
@@ -54,6 +59,9 @@ class DeviceOpsIntegrationTests {
 
     @BeforeEach
     void setUp() throws Exception {
+        incidentEventRepository.deleteAll();
+        notificationRepository.deleteAll();
+        evaluationLogRepository.deleteAll();
         incidentRepository.deleteAll();
         eventRepository.deleteAll();
         ruleRepository.deleteAll();
@@ -400,5 +408,233 @@ class DeviceOpsIntegrationTests {
     void unauthorizedAccessRejected() throws Exception {
         mockMvc.perform(get("/api/devices"))
             .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("10. External notification outage isolates incident creation and recovers on retry")
+    void notificationOutageAndRetry() throws Exception {
+        mockMvc.perform(post("/api/notifications/simulate-outage")
+                .header("Authorization", "Bearer " + jwtToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("enabled", true))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.simulateOutage").value(true));
+
+        Map<String, Object> spike = Map.of(
+            "eventId", "evt-notif-1",
+            "deviceId", "DEV-T01",
+            "eventType", "TEMPERATURE",
+            "eventTimestamp", Instant.now().toString(),
+            "payload", Map.of("temperature", 91.0)
+        );
+        mockMvc.perform(post("/api/events")
+                .header("X-Device-API-Key", API_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(spike)))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.incidentsTriggered").value(1));
+
+        assertThat(incidentRepository.count()).isEqualTo(1);
+        assertThat(notificationRepository.countByStatus("FAILED")).isEqualTo(1);
+
+        // Restore notification service and retry failed deliveries
+        mockMvc.perform(post("/api/notifications/simulate-outage")
+                .header("Authorization", "Bearer " + jwtToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("enabled", false))))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/notifications/retry-failed")
+                .header("Authorization", "Bearer " + jwtToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.succeeded").value(1));
+
+        assertThat(notificationRepository.countByStatus("DELIVERED")).isEqualTo(1);
+        assertThat(notificationRepository.countByStatus("FAILED")).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("11. Rule evaluation audit log records why incidents were or were not created")
+    void ruleEvaluationAuditLog() throws Exception {
+        // Normal temperature -> NOT_MATCHED
+        mockMvc.perform(post("/api/events")
+                .header("X-Device-API-Key", API_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of(
+                    "eventId", "evt-eval-1",
+                    "deviceId", "DEV-T01",
+                    "eventType", "TEMPERATURE",
+                    "eventTimestamp", Instant.now().toString(),
+                    "payload", Map.of("temperature", 55.0)
+                ))))
+            .andExpect(status().isCreated());
+
+        // High temperature -> INCIDENT_CREATED
+        mockMvc.perform(post("/api/events")
+                .header("X-Device-API-Key", API_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of(
+                    "eventId", "evt-eval-2",
+                    "deviceId", "DEV-T01",
+                    "eventType", "TEMPERATURE",
+                    "eventTimestamp", Instant.now().plusMillis(5).toString(),
+                    "payload", Map.of("temperature", 89.0)
+                ))))
+            .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/rules/evaluations")
+                .header("Authorization", "Bearer " + jwtToken)
+                .param("deviceId", "DEV-T01"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].outcome").value("INCIDENT_CREATED"))
+            .andExpect(jsonPath("$[1].outcome").value("NOT_MATCHED"));
+    }
+
+    @Test
+    @DisplayName("12. Offline lifecycle: no 15s occurrence spam & no reopen after resolve until online")
+    void offlineLifecycleNoSpamOrPrematureReopen() throws Exception {
+        device.setStatus(DeviceStatus.ONLINE);
+        device.setLastSeen(Instant.now().minusSeconds(400));
+        deviceRepository.save(device);
+
+        // First health check: marks offline and creates 1 incident
+        healthMonitor.checkDeviceHealth(Instant.now());
+        // Second health check 15s later: must NOT spam occurrenceCount
+        healthMonitor.checkDeviceHealth(Instant.now().plusSeconds(15));
+
+        List<Incident> incidents = incidentRepository.findAll();
+        assertThat(incidents).hasSize(1);
+        assertThat(incidents.get(0).getOccurrenceCount()).isEqualTo(1);
+
+        // Resolve while still offline -> next health check must NOT reopen
+        mockMvc.perform(post("/api/incidents/" + incidents.get(0).getId() + "/resolve")
+                .header("Authorization", "Bearer " + jwtToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("notes", "Acknowledged maintenance"))))
+            .andExpect(status().isOk());
+
+        healthMonitor.checkDeviceHealth(Instant.now().plusSeconds(30));
+        assertThat(incidentRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("13. 10-thread concurrent duplicate event delivery stores exactly 1 event")
+    void concurrentDuplicateEventSuppression() throws Exception {
+        String payload = objectMapper.writeValueAsString(Map.of(
+            "eventId", "evt-concurrent-1",
+            "deviceId", "DEV-T01",
+            "eventType", "TEMPERATURE",
+            "eventTimestamp", Instant.now().toString(),
+            "payload", Map.of("temperature", 61.5)
+        ));
+
+        ExecutorService pool = Executors.newFixedThreadPool(10);
+        CountDownLatch ready = new CountDownLatch(10);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<Integer>> futures = new ArrayList<>();
+
+        for (int i = 0; i < 10; i++) {
+            futures.add(pool.submit(() -> {
+                ready.countDown();
+                start.await(5, TimeUnit.SECONDS);
+                return mockMvc.perform(post("/api/events")
+                        .header("X-Device-API-Key", API_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                    .andReturn()
+                    .getResponse()
+                    .getStatus();
+            }));
+        }
+
+        ready.await(5, TimeUnit.SECONDS);
+        start.countDown();
+
+        int createdCount = 0;
+        int okCount = 0;
+        for (Future<Integer> f : futures) {
+            int code = f.get(10, TimeUnit.SECONDS);
+            if (code == 201) createdCount++;
+            else if (code == 200) okCount++;
+        }
+        pool.shutdown();
+
+        assertThat(createdCount).isEqualTo(1);
+        assertThat(okCount).isEqualTo(9);
+        assertThat(eventRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("14. Incident linked events history & device/rule delete cascade cleanly")
+    void incidentLinkedEventsAndCleanDelete() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            mockMvc.perform(post("/api/events")
+                    .header("X-Device-API-Key", API_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(Map.of(
+                        "eventId", "evt-link-" + i,
+                        "deviceId", "DEV-T01",
+                        "eventType", "TEMPERATURE",
+                        "eventTimestamp", Instant.now().plusMillis(i).toString(),
+                        "payload", Map.of("temperature", 85.0 + i)
+                    ))))
+                .andExpect(status().isCreated());
+        }
+
+        Long incidentId = incidentRepository.findAll().get(0).getId();
+        mockMvc.perform(get("/api/incidents/" + incidentId + "/events")
+                .header("Authorization", "Bearer " + jwtToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(3));
+
+        // Delete rule with existing incident -> 204 No Content (no 500 FK error)
+        mockMvc.perform(delete("/api/rules/" + tempRule.getId())
+                .header("Authorization", "Bearer " + jwtToken))
+            .andExpect(status().isNoContent());
+
+        // Delete device with existing events/incidents -> 204 No Content (no 500 FK error)
+        mockMvc.perform(delete("/api/devices/DEV-T01")
+                .header("Authorization", "Bearer " + jwtToken))
+            .andExpect(status().isNoContent());
+    }
+
+    @Test
+    @DisplayName("15. RBAC enforces ADMIN for device/rule writes and allows OPERATOR for incident actions")
+    void rbacEnforcement() throws Exception {
+        User op = new User();
+        op.setUsername("testop");
+        op.setEmail("testop@deviceops.io");
+        op.setFullName("Test Operator");
+        op.setPasswordHash(authService.encodePassword("secret123"));
+        op.setRole(UserRole.OPERATOR);
+        op.setActive(true);
+        userRepository.save(op);
+
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of(
+                    "username", "testop",
+                    "password", "secret123"
+                ))))
+            .andExpect(status().isOk())
+            .andReturn();
+        String opToken = objectMapper.readTree(loginResult.getResponse().getContentAsString()).get("token").asText();
+
+        mockMvc.perform(delete("/api/devices/DEV-T01")
+                .header("Authorization", "Bearer " + opToken))
+            .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/rules")
+                .header("Authorization", "Bearer " + opToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of(
+                    "name", "Op Rule",
+                    "ruleType", "TEMPERATURE_THRESHOLD",
+                    "operator", "GT",
+                    "thresholdValue", 75.0,
+                    "severity", "MEDIUM",
+                    "enabled", true
+                ))))
+            .andExpect(status().isForbidden());
     }
 }

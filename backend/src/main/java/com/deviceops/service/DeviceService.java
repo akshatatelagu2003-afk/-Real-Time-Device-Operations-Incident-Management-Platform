@@ -3,8 +3,12 @@ package com.deviceops.service;
 import com.deviceops.dto.DeviceDTOs;
 import com.deviceops.exception.ApiException;
 import com.deviceops.model.entity.Device;
+import com.deviceops.model.entity.Incident;
 import com.deviceops.model.enums.DeviceStatus;
+import com.deviceops.repository.DeviceEventRepository;
 import com.deviceops.repository.DeviceRepository;
+import com.deviceops.repository.IncidentEventRepository;
+import com.deviceops.repository.IncidentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -12,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class DeviceService {
@@ -19,10 +24,22 @@ public class DeviceService {
     private static final Logger log = LoggerFactory.getLogger(DeviceService.class);
 
     private final DeviceRepository deviceRepository;
+    private final DeviceEventRepository eventRepository;
+    private final IncidentRepository incidentRepository;
+    private final IncidentEventRepository incidentEventRepository;
     private final LiveUpdatePublisher publisher;
 
-    public DeviceService(DeviceRepository deviceRepository, LiveUpdatePublisher publisher) {
+    public DeviceService(
+        DeviceRepository deviceRepository,
+        DeviceEventRepository eventRepository,
+        IncidentRepository incidentRepository,
+        IncidentEventRepository incidentEventRepository,
+        LiveUpdatePublisher publisher
+    ) {
         this.deviceRepository = deviceRepository;
+        this.eventRepository = eventRepository;
+        this.incidentRepository = incidentRepository;
+        this.incidentEventRepository = incidentEventRepository;
         this.publisher = publisher;
     }
 
@@ -99,13 +116,21 @@ public class DeviceService {
     @Transactional
     public void deleteDevice(String deviceId) {
         Device device = findByDeviceId(deviceId);
+        List<Incident> incidents = incidentRepository.findByDeviceId(device.getDeviceId());
+        if (!incidents.isEmpty()) {
+            List<Long> incidentIds = incidents.stream().map(Incident::getId).toList();
+            incidentEventRepository.deleteByIncidentIdIn(incidentIds);
+            incidentRepository.deleteByDeviceId(device.getDeviceId());
+        }
+        eventRepository.deleteByDeviceId(device.getDeviceId());
         deviceRepository.delete(device);
-        log.info("Deleted device {}", device.getDeviceId());
+        log.info("Deleted device {} and associated telemetry/incidents", device.getDeviceId());
         publisher.publish("DEVICE_DELETED", device.getDeviceId());
     }
 
     public Device findByDeviceId(String deviceId) {
-        return deviceRepository.findByDeviceId(deviceId.trim())
+        String normalized = deviceId.trim().toUpperCase(Locale.ROOT);
+        return deviceRepository.findByDeviceId(normalized)
             .orElseThrow(() -> ApiException.notFound("Device '" + deviceId + "' not found"));
     }
 

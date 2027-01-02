@@ -1,6 +1,7 @@
 package com.deviceops.controller;
 
 import com.deviceops.dto.IncidentDTOs;
+import com.deviceops.model.entity.IncidentEvent;
 import com.deviceops.model.enums.IncidentStatus;
 import com.deviceops.model.enums.Severity;
 import com.deviceops.security.AuthInterceptor;
@@ -35,6 +36,11 @@ public class IncidentController {
     @GetMapping("/{id}")
     public ResponseEntity<IncidentDTOs.IncidentResponse> getIncident(@PathVariable Long id) {
         return ResponseEntity.ok(incidentService.getIncident(id));
+    }
+
+    @GetMapping("/{id}/events")
+    public ResponseEntity<List<IncidentEvent>> getIncidentEvents(@PathVariable Long id) {
+        return ResponseEntity.ok(incidentService.listIncidentEvents(id));
     }
 
     @PostMapping("/{id}/acknowledge")

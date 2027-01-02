@@ -69,8 +69,22 @@ public class AuthInterceptor implements HandlerInterceptor {
             String token = authHeader.substring(7).trim();
             Optional<JwtService.TokenPayload> payloadOpt = jwtService.validateToken(token);
             if (payloadOpt.isPresent()) {
-                request.setAttribute(ATTR_USERNAME, payloadOpt.get().username());
-                request.setAttribute(ATTR_ROLE, payloadOpt.get().role());
+                String username = payloadOpt.get().username();
+                String role = payloadOpt.get().role();
+                if (requiresAdmin(request.getMethod(), path) && !"ADMIN".equalsIgnoreCase(role)) {
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    Map<String, Object> forbidden = Map.of(
+                        "timestamp", Instant.now().toString(),
+                        "status", 403,
+                        "error", "Forbidden",
+                        "message", "ADMIN role is required for this operation"
+                    );
+                    response.getWriter().write(objectMapper.writeValueAsString(forbidden));
+                    return false;
+                }
+                request.setAttribute(ATTR_USERNAME, username);
+                request.setAttribute(ATTR_ROLE, role);
                 return true;
             }
         }
@@ -85,6 +99,19 @@ public class AuthInterceptor implements HandlerInterceptor {
         );
         response.getWriter().write(objectMapper.writeValueAsString(body));
         return false;
+    }
+
+    private boolean requiresAdmin(String method, String path) {
+        boolean isWrite = HttpMethod.POST.matches(method)
+            || HttpMethod.PUT.matches(method)
+            || HttpMethod.PATCH.matches(method)
+            || HttpMethod.DELETE.matches(method);
+        if (!isWrite) {
+            return false;
+        }
+        return path.startsWith("/api/devices")
+            || path.startsWith("/api/rules")
+            || path.equals("/api/notifications/simulate-outage");
     }
 
     private boolean constantTimeEquals(String a, String b) {

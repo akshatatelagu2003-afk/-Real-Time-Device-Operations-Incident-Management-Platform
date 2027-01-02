@@ -72,6 +72,13 @@ public class JwtService {
             if (parts.length != 3) {
                 return Optional.empty();
             }
+            Map<String, Object> header = objectMapper.readValue(
+                B64_DEC.decode(parts[0]),
+                new TypeReference<Map<String, Object>>() {}
+            );
+            if (!"HS256".equals(header.get("alg"))) {
+                return Optional.empty();
+            }
             String signingInput = parts[0] + "." + parts[1];
             byte[] expectedSig = sign(signingInput);
             byte[] actualSig = B64_DEC.decode(parts[2]);
@@ -94,7 +101,11 @@ public class JwtService {
                 return Optional.empty();
             }
 
-            String username = String.valueOf(claims.get("sub"));
+            Object subObj = claims.get("sub");
+            if (subObj == null || String.valueOf(subObj).isBlank()) {
+                return Optional.empty();
+            }
+            String username = String.valueOf(subObj);
             String role = String.valueOf(claims.getOrDefault("role", "OPERATOR"));
             return Optional.of(new TokenPayload(username, role, expiresAt));
         } catch (Exception e) {

@@ -52,6 +52,9 @@ public class Device {
     @Column(name = "offline_since")
     private Instant offlineSince;
 
+    @Column(name = "offline_incident_raised", nullable = false)
+    private boolean offlineIncidentRaised = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -102,6 +105,9 @@ public class Device {
 
     public Instant getOfflineSince() { return offlineSince; }
     public void setOfflineSince(Instant offlineSince) { this.offlineSince = offlineSince; }
+
+    public boolean isOfflineIncidentRaised() { return offlineIncidentRaised; }
+    public void setOfflineIncidentRaised(boolean offlineIncidentRaised) { this.offlineIncidentRaised = offlineIncidentRaised; }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

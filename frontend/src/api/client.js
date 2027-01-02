@@ -61,6 +61,7 @@ export const devicesApi = {
 
 export const eventsApi = {
   list: (params) => api.get('/api/events', { params }),
+  get: (eventId) => api.get(`/api/events/${encodeURIComponent(eventId)}`),
   ingest: (event, apiKey) =>
     api.post('/api/events', event, apiKey ? { headers: { 'X-Device-API-Key': apiKey } } : undefined),
 };
@@ -68,16 +69,26 @@ export const eventsApi = {
 export const incidentsApi = {
   list: (params) => api.get('/api/incidents', { params }),
   get: (id) => api.get(`/api/incidents/${id}`),
+  events: (id) => api.get(`/api/incidents/${id}/events`),
   acknowledge: (id, notes) => api.post(`/api/incidents/${id}/acknowledge`, { notes }),
   resolve: (id, notes) => api.post(`/api/incidents/${id}/resolve`, { notes }),
 };
 
 export const rulesApi = {
   list: () => api.get('/api/rules'),
+  evaluations: (params) => api.get('/api/rules/evaluations', { params }),
   create: (data) => api.post('/api/rules', data),
   update: (id, data) => api.put(`/api/rules/${id}`, data),
   toggle: (id, enabled) => api.patch(`/api/rules/${id}/toggle`, { enabled }),
   remove: (id) => api.delete(`/api/rules/${id}`),
+};
+
+export const notificationsApi = {
+  list: () => api.get('/api/notifications'),
+  byIncident: (incidentId) => api.get(`/api/notifications/incident/${incidentId}`),
+  retry: (id) => api.post(`/api/notifications/${id}/retry`),
+  retryFailed: () => api.post('/api/notifications/retry-failed'),
+  simulateOutage: (enabled) => api.post('/api/notifications/simulate-outage', { enabled }),
 };
 
 const simClient = axios.create({

@@ -2,9 +2,11 @@ package com.deviceops.service;
 
 import com.deviceops.dto.RuleDTOs;
 import com.deviceops.exception.ApiException;
+import com.deviceops.model.entity.Incident;
 import com.deviceops.model.entity.Rule;
 import com.deviceops.model.enums.RuleOperator;
 import com.deviceops.model.enums.RuleType;
+import com.deviceops.repository.IncidentRepository;
 import com.deviceops.repository.RuleRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,10 +21,16 @@ public class RuleService {
     private static final Logger log = LoggerFactory.getLogger(RuleService.class);
 
     private final RuleRepository ruleRepository;
+    private final IncidentRepository incidentRepository;
     private final LiveUpdatePublisher publisher;
 
-    public RuleService(RuleRepository ruleRepository, LiveUpdatePublisher publisher) {
+    public RuleService(
+        RuleRepository ruleRepository,
+        IncidentRepository incidentRepository,
+        LiveUpdatePublisher publisher
+    ) {
         this.ruleRepository = ruleRepository;
+        this.incidentRepository = incidentRepository;
         this.publisher = publisher;
     }
 
@@ -80,6 +88,11 @@ public class RuleService {
     @Transactional
     public void deleteRule(Long id) {
         Rule rule = findById(id);
+        List<Incident> linked = incidentRepository.findByRuleId(id);
+        if (!linked.isEmpty()) {
+            linked.forEach(inc -> inc.setRule(null));
+            incidentRepository.saveAll(linked);
+        }
         ruleRepository.delete(rule);
         log.info("Deleted rule id={} name='{}'", rule.getId(), rule.getName());
         publisher.publish("RULE_DELETED", id);

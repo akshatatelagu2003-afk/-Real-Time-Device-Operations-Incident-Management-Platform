@@ -16,6 +16,7 @@ public class SimulatorApplication {
     public static void main(String[] args) throws IOException {
         String backendUrl = getEnv("BACKEND_URL", "http://localhost:8080");
         String apiKey = getEnv("SIMULATOR_API_KEY", "devops-device-key-2026");
+        String bindHost = getEnv("SIMULATOR_BIND_HOST", "127.0.0.1");
         int controlPort = Integer.parseInt(getEnv("SIMULATOR_PORT", "8090"));
         long intervalSeconds = Long.parseLong(getEnv("SIMULATOR_INTERVAL_SECONDS", "3"));
         boolean autoStart = Boolean.parseBoolean(getEnv("SIMULATOR_AUTO_START", "true"));
@@ -23,7 +24,7 @@ public class SimulatorApplication {
         SimulatorManager manager = new SimulatorManager(backendUrl, apiKey, intervalSeconds);
         manager.startScheduler(autoStart);
 
-        HttpServer server = HttpServer.create(new InetSocketAddress(controlPort), 0);
+        HttpServer server = HttpServer.create(new InetSocketAddress(bindHost, controlPort), 0);
         server.setExecutor(Executors.newFixedThreadPool(4));
         server.createContext("/", exchange -> handleRequest(exchange, manager));
         server.start();
@@ -107,9 +108,13 @@ public class SimulatorApplication {
             case "spike" -> {
                 SimulatedDevice d = manager.getDevice(target);
                 if (d != null) {
-                    double temp = parts.length > 2 ? Double.parseDouble(parts[2]) : 92.5;
-                    String id = d.emitTemperatureSpike(temp);
-                    System.out.println("Emitted temp spike " + temp + "°C -> " + id);
+                    try {
+                        double temp = parts.length > 2 ? Double.parseDouble(parts[2]) : 92.5;
+                        String id = d.emitTemperatureSpike(temp);
+                        System.out.println("Emitted temp spike " + temp + "°C -> " + id);
+                    } catch (NumberFormatException e) {
+                        System.out.println("Invalid temperature value: " + parts[2]);
+                    }
                 } else System.out.println("Usage: spike <DEV-101> [temp]");
             }
             case "error" -> {
@@ -124,8 +129,8 @@ public class SimulatorApplication {
     }
 
     private static void handleRequest(HttpExchange ex, SimulatorManager manager) throws IOException {
-        // Add CORS headers so React frontend can interact with the simulator directly
-        ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+        String allowedOrigin = getEnv("SIMULATOR_ALLOWED_ORIGIN", "http://localhost:5173");
+        ex.getResponseHeaders().set("Access-Control-Allow-Origin", allowedOrigin);
         ex.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
         ex.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");

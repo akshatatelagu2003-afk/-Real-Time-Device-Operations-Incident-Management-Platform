@@ -49,7 +49,9 @@ export default function DevicesPage() {
 
   useEffect(() => {
     return subscribe((msg) => {
-      if (msg.type === 'DEVICE_UPDATED' && msg.data) {
+      if (msg.type === 'WS_RECONNECTED') {
+        loadDevices();
+      } else if (msg.type === 'DEVICE_UPDATED' && msg.data) {
         setDevices((prev) => {
           const idx = prev.findIndex((d) => d.deviceId === msg.data.deviceId);
           if (idx === -1) return [...prev, msg.data].sort((a, b) => a.deviceId.localeCompare(b.deviceId));
@@ -61,7 +63,7 @@ export default function DevicesPage() {
         setDevices((prev) => prev.filter((d) => d.deviceId !== msg.data));
       }
     });
-  }, [subscribe]);
+  }, [subscribe, loadDevices]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -261,14 +263,14 @@ export default function DevicesPage() {
           footer={
             <>
               <button className="btn btn-secondary" onClick={() => setFormOpen(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+              <button className="btn btn-primary" type="submit" form="device-form" disabled={saving}>
                 {saving ? 'Saving...' : editingDevice ? 'Save Changes' : 'Register Device'}
               </button>
             </>
           }
         >
           {formError && <div className="form-error">{formError}</div>}
-          <form onSubmit={handleSave}>
+          <form id="device-form" onSubmit={handleSave}>
             <div className="form-row">
               <div className="form-group">
                 <label className="form-label">Device ID</label>

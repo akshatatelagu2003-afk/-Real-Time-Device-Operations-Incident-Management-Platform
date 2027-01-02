@@ -40,7 +40,7 @@ export default function DashboardPage() {
   useEffect(() => {
     let debounceTimer = null;
     const unsubscribe = subscribe((msg) => {
-      if (['EVENT_INGESTED', 'DEVICE_UPDATED', 'DEVICE_DELETED', 'INCIDENT_CREATED', 'INCIDENT_UPDATED', 'RULE_UPDATED'].includes(msg.type)) {
+      if (['WS_RECONNECTED', 'EVENT_INGESTED', 'DEVICE_UPDATED', 'DEVICE_DELETED', 'INCIDENT_CREATED', 'INCIDENT_UPDATED', 'RULE_UPDATED', 'RULE_DELETED'].includes(msg.type)) {
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(loadStats, 350);
       }

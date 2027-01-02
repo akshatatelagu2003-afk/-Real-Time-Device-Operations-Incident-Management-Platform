@@ -44,13 +44,13 @@ public class OperationsWebSocketHandler extends TextWebSocketHandler {
 
         sessions.add(session);
         log.info("WebSocket client connected: {} (active sessions: {})", session.getId(), sessions.size());
-        session.sendMessage(new TextMessage("{\"type\":\"CONNECTED\",\"message\":\"Live operations stream active\"}"));
+        safeSend(session, new TextMessage("{\"type\":\"CONNECTED\",\"message\":\"Live operations stream active\"}"));
     }
 
     @Override
-    protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
+    protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         if ("PING".equalsIgnoreCase(message.getPayload().trim())) {
-            session.sendMessage(new TextMessage("{\"type\":\"PONG\"}"));
+            safeSend(session, new TextMessage("{\"type\":\"PONG\"}"));
         }
     }
 
@@ -69,17 +69,25 @@ public class OperationsWebSocketHandler extends TextWebSocketHandler {
     public void broadcast(String jsonPayload) {
         TextMessage message = new TextMessage(jsonPayload);
         for (WebSocketSession session : sessions) {
+            safeSend(session, message);
+        }
+    }
+
+    private void safeSend(WebSocketSession session, TextMessage message) {
+        if (session == null || !session.isOpen()) {
+            sessions.remove(session);
+            return;
+        }
+        synchronized (session) {
             if (!session.isOpen()) {
                 sessions.remove(session);
-                continue;
+                return;
             }
-            synchronized (session) {
-                try {
-                    session.sendMessage(message);
-                } catch (IOException e) {
-                    log.debug("Failed to push WS message to {}: {}", session.getId(), e.getMessage());
-                    sessions.remove(session);
-                }
+            try {
+                session.sendMessage(message);
+            } catch (IOException e) {
+                log.debug("Failed to push WS message to {}: {}", session.getId(), e.getMessage());
+                sessions.remove(session);
             }
         }
     }

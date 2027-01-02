@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { rulesApi } from '../api/client';
+import { BellOff, BellRing, Pencil, Plus, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { notificationsApi, rulesApi } from '../api/client';
 import { useLiveData } from '../context/LiveDataContext';
 import { SeverityBadge } from '../components/StatusBadge';
 import Modal from '../components/Modal';
@@ -29,12 +29,19 @@ function describeCondition(rule) {
       ? `ERROR event containing "${rule.conditionValue}"`
       : 'Any ERROR event reported';
   }
+  if (rule.ruleType === 'EVENT_TYPE') {
+    return rule.conditionValue
+      ? `Event type "${rule.conditionValue}"`
+      : 'Any event type reported';
+  }
   return rule.ruleType;
 }
 
 export default function RulesPage() {
-  const { addToast } = useLiveData();
+  const { subscribe, addToast } = useLiveData();
   const [rules, setRules] = useState([]);
+  const [evaluations, setEvaluations] = useState([]);
+  const [simulateOutage, setSimulateOutage] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -45,8 +52,14 @@ export default function RulesPage() {
 
   const loadRules = useCallback(async () => {
     try {
-      const res = await rulesApi.list();
-      setRules(res.data || []);
+      const [rulesRes, evalRes, notifRes] = await Promise.all([
+        rulesApi.list(),
+        rulesApi.evaluations({ limit: 30 }),
+        notificationsApi.list(),
+      ]);
+      setRules(rulesRes.data || []);
+      setEvaluations(evalRes.data || []);
+      setSimulateOutage(Boolean(notifRes.data?.simulateOutage));
     } catch (err) {
       addToast('Load Failed', extractErrorMessage(err), 'error');
     } finally {
@@ -54,9 +67,40 @@ export default function RulesPage() {
     }
   }, [addToast]);
 
+  const handleToggleOutage = async () => {
+    try {
+      const res = await notificationsApi.simulateOutage(!simulateOutage);
+      setSimulateOutage(Boolean(res.data?.simulateOutage));
+      addToast(
+        'Notification Service',
+        res.data?.simulateOutage ? 'Simulated external notification outage ENABLED' : 'Notification service RESTORED',
+        res.data?.simulateOutage ? 'warning' : 'success'
+      );
+    } catch (err) {
+      addToast('Action Failed', extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleRetryFailed = async () => {
+    try {
+      const res = await notificationsApi.retryFailed();
+      addToast('Notifications Retried', `${res.data?.succeeded ?? 0} failed delivery(ies) succeeded`, 'info');
+    } catch (err) {
+      addToast('Retry Failed', extractErrorMessage(err), 'error');
+    }
+  };
+
   useEffect(() => {
     loadRules();
   }, [loadRules]);
+
+  useEffect(() => {
+    return subscribe((msg) => {
+      if (['RULE_UPDATED', 'RULE_DELETED', 'WS_RECONNECTED'].includes(msg.type)) {
+        loadRules();
+      }
+    });
+  }, [subscribe, loadRules]);
 
   const openCreate = () => {
     setEditing(null);
@@ -102,8 +146,9 @@ export default function RulesPage() {
         ruleType: form.ruleType,
         operator: form.operator,
         thresholdValue:
-          form.ruleType === 'ERROR_EVENT' ? null : Number(form.thresholdValue),
-        conditionValue: form.ruleType === 'ERROR_EVENT' ? form.conditionValue : null,
+          form.ruleType === 'ERROR_EVENT' || form.ruleType === 'EVENT_TYPE' ? null : Number(form.thresholdValue),
+        conditionValue:
+          form.ruleType === 'ERROR_EVENT' || form.ruleType === 'EVENT_TYPE' ? form.conditionValue : null,
         severity: form.severity,
         enabled: form.enabled,
       };
@@ -215,6 +260,75 @@ export default function RulesPage() {
         </div>
       </div>
 
+      <div className="info-banner" style={{ marginTop: 18 }}>
+        <div>
+          <strong>External Notification Service:</strong>{' '}
+          {simulateOutage ? 'SIMULATED OUTAGE (deliveries will fail & queue for retry)' : 'ONLINE (delivering incident alerts)'}
+        </div>
+        <div className="btn-group">
+          <button className="btn btn-secondary btn-sm" onClick={handleRetryFailed}>
+            <RefreshCw size={14} /> Retry Failed Alerts
+          </button>
+          <button
+            className={`btn btn-sm ${simulateOutage ? 'btn-success' : 'btn-warning'}`}
+            onClick={handleToggleOutage}
+          >
+            {simulateOutage ? <BellRing size={14} /> : <BellOff size={14} />}
+            {simulateOutage ? 'Restore Notification Service' : 'Simulate Notification Outage'}
+          </button>
+        </div>
+      </div>
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Rule Evaluation Audit Log</h3>
+            <div className="card-subtitle">Explains why recent events did or did not create an incident</div>
+          </div>
+          <button className="btn btn-secondary btn-sm" onClick={loadRules}>
+            <RefreshCw size={14} /> Refresh
+          </button>
+        </div>
+        <div className="table-wrap">
+          {evaluations.length === 0 ? (
+            <div className="empty-state">No rule evaluations recorded yet.</div>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Device</th>
+                  <th>Rule</th>
+                  <th>Outcome</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evaluations.map((ev) => (
+                  <tr key={ev.id}>
+                    <td className="mono">{ev.deviceId}</td>
+                    <td>{ev.ruleName}</td>
+                    <td>
+                      <span
+                        className={`badge ${
+                          ev.outcome === 'INCIDENT_CREATED'
+                            ? 'badge-red'
+                            : ev.outcome === 'INCIDENT_DEDUPLICATED'
+                              ? 'badge-amber'
+                              : 'badge-slate'
+                        }`}
+                      >
+                        {ev.outcome}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: '0.82rem', color: '#334155' }}>{ev.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
       {modalOpen && (
         <Modal
           title={editing ? `Edit Rule — ${editing.name}` : 'Create Alert Rule'}
@@ -222,14 +336,14 @@ export default function RulesPage() {
           footer={
             <>
               <button className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+              <button className="btn btn-primary" type="submit" form="rule-form" disabled={saving}>
                 {saving ? 'Saving...' : editing ? 'Save Changes' : 'Create Rule'}
               </button>
             </>
           }
         >
           {formError && <div className="form-error">{formError}</div>}
-          <form onSubmit={handleSave}>
+          <form id="rule-form" onSubmit={handleSave}>
             <div className="form-group">
               <label className="form-label">Rule Name</label>
               <input
@@ -263,6 +377,7 @@ export default function RulesPage() {
                   <option value="TEMPERATURE_THRESHOLD">Temperature Threshold</option>
                   <option value="OFFLINE_DURATION">Offline Duration</option>
                   <option value="ERROR_EVENT">Error Event</option>
+                  <option value="EVENT_TYPE">Generic Event Type</option>
                 </select>
               </div>
               <div className="form-group">
@@ -280,7 +395,7 @@ export default function RulesPage() {
               </div>
             </div>
 
-            {form.ruleType !== 'ERROR_EVENT' ? (
+            {form.ruleType !== 'ERROR_EVENT' && form.ruleType !== 'EVENT_TYPE' ? (
               <div className="form-row">
                 <div className="form-group">
                   <label className="form-label">Comparison</label>
@@ -312,12 +427,20 @@ export default function RulesPage() {
               </div>
             ) : (
               <div className="form-group">
-                <label className="form-label">Optional Error Keyword Filter</label>
+                <label className="form-label">
+                  {form.ruleType === 'EVENT_TYPE'
+                    ? 'Target Event Type (e.g. HEARTBEAT or STATUS:OFFLINE)'
+                    : 'Optional Error Keyword Filter'}
+                </label>
                 <input
                   className="input"
                   value={form.conditionValue}
                   onChange={(e) => setForm({ ...form, conditionValue: e.target.value })}
-                  placeholder="Leave blank to match every ERROR event"
+                  placeholder={
+                    form.ruleType === 'EVENT_TYPE'
+                      ? 'HEARTBEAT or STATUS:OFFLINE'
+                      : 'Leave blank to match every ERROR event'
+                  }
                 />
               </div>
             )}

@@ -52,6 +52,7 @@ export function LiveDataProvider({ children }) {
 
     refreshActiveIncidentCount();
     let unmounted = false;
+    let hasConnectedOnce = false;
 
     const connect = () => {
       if (unmounted) return;
@@ -59,7 +60,14 @@ export function LiveDataProvider({ children }) {
       socketRef.current = ws;
 
       ws.onopen = () => {
-        if (!unmounted) setWsConnected(true);
+        if (!unmounted) {
+          setWsConnected(true);
+          if (hasConnectedOnce) {
+            refreshActiveIncidentCount();
+            listenersRef.current.forEach((fn) => fn({ type: 'WS_RECONNECTED' }));
+          }
+          hasConnectedOnce = true;
+        }
       };
 
       ws.onmessage = (evt) => {

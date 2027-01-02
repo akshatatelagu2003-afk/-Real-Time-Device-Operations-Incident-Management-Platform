@@ -10,6 +10,7 @@ import java.util.List;
 
 public interface DeviceEventRepository extends JpaRepository<DeviceEvent, Long> {
     boolean existsByEventId(String eventId);
+    java.util.Optional<DeviceEvent> findByEventId(String eventId);
 
     @Query("""
         SELECT e FROM DeviceEvent e
@@ -24,6 +25,7 @@ public interface DeviceEventRepository extends JpaRepository<DeviceEvent, Long> 
     );
 
     List<DeviceEvent> findByDeviceIdOrderByEventTimestampDesc(String deviceId, Pageable pageable);
+    void deleteByDeviceId(String deviceId);
     long countByEventType(EventType eventType);
     long countByDelayedTrue();
     long countByOutOfOrderTrue();

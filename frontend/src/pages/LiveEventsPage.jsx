@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Pause, Play, Radio, RefreshCw } from 'lucide-react';
 import { eventsApi } from '../api/client';
 import { useLiveData } from '../context/LiveDataContext';
@@ -10,6 +10,8 @@ export default function LiveEventsPage() {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [paused, setPaused] = useState(false);
+  const [bufferedCount, setBufferedCount] = useState(0);
+  const pendingRef = useRef([]);
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [deviceFilter, setDeviceFilter] = useState('');
   const [flagFilter, setFlagFilter] = useState('ALL');
@@ -32,15 +34,43 @@ export default function LiveEventsPage() {
 
   useEffect(() => {
     return subscribe((msg) => {
-      if (msg.type === 'EVENT_INGESTED' && msg.data && !paused) {
-        setLiveCount((c) => c + 1);
-        setEvents((prev) => {
-          if (prev.some((e) => e.eventId === msg.data.eventId)) return prev;
-          return [msg.data, ...prev].slice(0, 150);
-        });
+      if (msg.type === 'WS_RECONNECTED') {
+        loadInitial();
+      } else if (msg.type === 'EVENT_INGESTED' && msg.data) {
+        if (paused) {
+          if (!pendingRef.current.some((e) => e.eventId === msg.data.eventId)) {
+            pendingRef.current = [msg.data, ...pendingRef.current].slice(0, 200);
+            setBufferedCount(pendingRef.current.length);
+          }
+        } else {
+          setLiveCount((c) => c + 1);
+          setEvents((prev) => {
+            if (prev.some((e) => e.eventId === msg.data.eventId)) return prev;
+            return [msg.data, ...prev].slice(0, 150);
+          });
+        }
       }
     });
-  }, [subscribe, paused]);
+  }, [subscribe, paused, loadInitial]);
+
+  const togglePause = () => {
+    if (paused) {
+      const queued = pendingRef.current;
+      pendingRef.current = [];
+      setBufferedCount(0);
+      if (queued.length > 0) {
+        setLiveCount((c) => c + queued.length);
+        setEvents((prev) => {
+          const existingIds = new Set(prev.map((e) => e.eventId));
+          const fresh = queued.filter((e) => !existingIds.has(e.eventId));
+          return [...fresh, ...prev].slice(0, 150);
+        });
+      }
+      setPaused(false);
+    } else {
+      setPaused(true);
+    }
+  };
 
   const filtered = useMemo(() => {
     const devQ = deviceFilter.trim().toLowerCase();
@@ -61,9 +91,9 @@ export default function LiveEventsPage() {
           <p>Real-time device telemetry pushed directly over Spring WebSocket without page refresh.</p>
         </div>
         <div className="btn-group">
-          <button className={`btn ${paused ? 'btn-primary' : 'btn-warning'}`} onClick={() => setPaused((p) => !p)}>
+          <button className={`btn ${paused ? 'btn-primary' : 'btn-warning'}`} onClick={togglePause}>
             {paused ? <Play size={15} /> : <Pause size={15} />}
-            {paused ? 'Resume Stream' : 'Pause Stream'}
+            {paused ? `Resume Stream${bufferedCount > 0 ? ` (${bufferedCount} buffered)` : ''}` : 'Pause Stream'}
           </button>
           <button className="btn btn-secondary" onClick={loadInitial}>
             <RefreshCw size={15} />

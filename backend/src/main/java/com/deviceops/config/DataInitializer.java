@@ -102,7 +102,8 @@ public class DataInitializer implements CommandLineRunner {
         d.setDeviceType(type);
         d.setFirmwareVersion(fw);
         d.setStatus(DeviceStatus.OFFLINE);
-        d.setOfflineSince(now);
+        d.setOfflineSince(null);
+        d.setOfflineIncidentRaised(false);
         return d;
     }
 
